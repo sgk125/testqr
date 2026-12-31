@@ -11,53 +11,72 @@
       }
     </script>
     <style>
-      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #111; color: #fff; font-family: sans-serif; }
       #ar-root { width: 100%; height: 100%; position: relative; }
+      #status { position: fixed; top: 12px; left: 12px; z-index: 10; background: rgba(0,0,0,0.75); padding: 8px 12px; border-radius: 6px; font-size: 13px; max-width: 90vw; }
     </style>
   </head>
   <body>
+    <div id="status">Loading modules...</div>
     <div id="ar-root"></div>
     <script type="module">
-      import * as THREE from "three";
-      import { MindARThree } from "mindar-image-three";
+      const statusEl = document.getElementById("status");
+      const showError = (msg) => {
+        statusEl.textContent = "Error: " + msg;
+        console.error(msg);
+      };
 
-      const mindarThree = new MindARThree({
-        container: document.querySelector("#ar-root"),
-        imageTargetSrc: "./qr-sticker.mind", // Compiled from your target QR image
-      });
+      window.addEventListener("error", (e) => showError(e.message || "Script error"));
+      window.addEventListener("unhandledrejection", (e) => showError(e.reason?.message || String(e.reason)));
 
-      const { renderer, scene, camera } = mindarThree;
-      const anchor = mindarThree.addAnchor(0);
+      try {
+        const THREE = await import("three");
+        const { MindARThree } = await import("mindar-image-three");
 
-      const light = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
-      scene.add(light);
+        statusEl.textContent = "Checking ./qr-sticker.mind...";
+        const res = await fetch("./qr-sticker.mind", { cache: "no-store" });
+        if (!res.ok) throw new Error(`Failed to fetch ./qr-sticker.mind (HTTP ${res.status})`);
 
-      const rig = new THREE.Group();
-      const core = new THREE.Mesh(
-        new THREE.TorusKnotGeometry(0.22, 0.06, 96, 16),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.3, roughness: 0.25 })
-      );
-      core.position.z = 0.15;
-      rig.add(core);
-      anchor.group.add(rig);
+        const mindarThree = new MindARThree({
+          container: document.querySelector("#ar-root"),
+          imageTargetSrc: "./qr-sticker.mind",
+        });
 
-      const euler = new THREE.Euler();
-      let prevZ = 0;
+        const { renderer, scene, camera } = mindarThree;
+        const anchor = mindarThree.addAnchor(0);
 
-      await mindarThree.start();
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
 
-      renderer.setAnimationLoop(() => {
-        euler.setFromQuaternion(anchor.group.quaternion, "YXZ");
-        const deltaSpin = euler.z - prevZ;
-        prevZ = euler.z;
+        const rig = new THREE.Group();
+        const core = new THREE.Mesh(
+          new THREE.TorusKnotGeometry(0.22, 0.06, 96, 16),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.3, roughness: 0.25 })
+        );
+        core.position.z = 0.15;
+        rig.add(core);
+        anchor.group.add(rig);
 
-        // Tilt follows sticker pitch/roll; spin responds to sticker rotation + idle motion
-        rig.rotation.x = THREE.MathUtils.lerp(rig.rotation.x, euler.x * 0.6, 0.2);
-        rig.rotation.y = THREE.MathUtils.lerp(rig.rotation.y, euler.y * 0.6, 0.2);
-        core.rotation.z += 0.03 + deltaSpin * 1.5;
+        const euler = new THREE.Euler();
+        let prevZ = 0;
 
-        renderer.render(scene, camera);
-      });
+        statusEl.textContent = "Requesting camera...";
+        await mindarThree.start();
+        statusEl.textContent = "Tracking active — point at target";
+
+        renderer.setAnimationLoop(() => {
+          euler.setFromQuaternion(anchor.group.quaternion, "YXZ");
+          const deltaSpin = euler.z - prevZ;
+          prevZ = euler.z;
+
+          rig.rotation.x = THREE.MathUtils.lerp(rig.rotation.x, euler.x * 0.6, 0.2);
+          rig.rotation.y = THREE.MathUtils.lerp(rig.rotation.y, euler.y * 0.6, 0.2);
+          core.rotation.z += 0.03 + deltaSpin * 1.5;
+
+          renderer.render(scene, camera);
+        });
+      } catch (err) {
+        showError(err?.message || String(err));
+      }
     </script>
   </body>
 </html>
