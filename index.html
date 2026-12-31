@@ -2,19 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <title>QR AR Hologram Tracker</title>
-
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
-          "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
-        }
-      }
-    </script>
-
+    <!-- Reliable single-script QR corner detector -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
     <style>
       * { box-sizing: border-box; }
       html, body {
@@ -23,330 +14,495 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #0a0a0c;
-        font-family: system-ui, -apple-system, sans-serif;
+        background: #090a0f;
         color: #f4f4f5;
+        font-family: system-ui, -apple-system, sans-serif;
       }
-      #ar-root {
+      #stage {
+        position: relative;
         width: 100%;
         height: 100%;
-        position: relative;
       }
+      video, canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      video { z-index: 1; }
+      canvas#ar-canvas { z-index: 2; pointer-events: none; }
+      canvas#scan-canvas { display: none; }
+
+      /* Top HUD */
       #hud {
         position: fixed;
-        top: 14px;
-        left: 14px;
-        right: 14px;
-        z-index: 20;
+        top: 12px;
+        left: 12px;
+        right: 12px;
+        z-index: 10;
         display: flex;
         justify-content: space-between;
         align-items: center;
-        gap: 12px;
-        background: rgba(15, 17, 23, 0.82);
+        gap: 10px;
+        background: rgba(12, 15, 22, 0.82);
         backdrop-filter: blur(8px);
-        border: 1px solid rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 12px;
         padding: 10px 14px;
-        border-radius: 10px;
         font-size: 13px;
       }
-      .badge {
+      .dot {
         display: inline-block;
         width: 9px;
         height: 9px;
         border-radius: 50%;
         background: #f59e0b;
         margin-right: 8px;
-        vertical-align: middle;
       }
-      .badge.active { background: #10b981; box-shadow: 0 0 8px #10b981; }
-      .badge.error { background: #ef4444; }
+      .dot.live { background: #10b981; box-shadow: 0 0 8px #10b981; }
+      .dot.err { background: #ef4444; }
       #telemetry {
         font-variant-numeric: tabular-nums;
-        color: #a1a1aa;
+        color: #94a3b8;
         font-size: 12px;
         white-space: nowrap;
       }
-      #setup-overlay {
+
+      /* Bottom Controls */
+      #controls {
+        position: fixed;
+        bottom: 18px;
+        left: 14px;
+        right: 14px;
+        z-index: 10;
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      button {
+        border: none;
+        border-radius: 10px;
+        padding: 11px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        background: #0284c7;
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+      }
+      button:active { transform: scale(0.98); }
+      button.secondary {
+        background: rgba(30, 41, 59, 0.9);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+      }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+      /* Start Screen Overlay */
+      #start-screen {
         position: fixed;
         inset: 0;
-        z-index: 30;
+        z-index: 20;
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(10, 10, 12, 0.92);
+        background: rgba(9, 10, 15, 0.92);
         padding: 20px;
       }
-      .card {
-        max-width: 420px;
+      .panel {
+        max-width: 400px;
         width: 100%;
-        background: #14171f;
+        background: #131722;
         border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 14px;
-        padding: 22px;
+        border-radius: 16px;
+        padding: 24px;
         text-align: center;
       }
-      .card h2 {
-        margin: 0 0 8px;
-        font-size: 18px;
-      }
-      .card p {
-        margin: 0 0 18px;
-        font-size: 13px;
-        line-height: 1.5;
-        color: #a1a1aa;
-      }
-      .btn {
-        display: inline-block;
-        width: 100%;
-        padding: 12px 16px;
-        border-radius: 10px;
-        border: none;
-        background: #0284c7;
-        color: #fff;
-        font-weight: 600;
-        font-size: 14px;
-        cursor: pointer;
-        margin-bottom: 10px;
-      }
-      .btn:hover { background: #0369a1; }
-      .btn.secondary {
-        background: #27272a;
-        color: #e4e4e7;
-        font-weight: 500;
-      }
-      .btn.secondary:hover { background: #3f3f46; }
-      #file-input { display: none; }
-      #progress-text {
-        margin-top: 8px;
+      .panel h2 { margin: 0 0 8px; font-size: 19px; }
+      .panel p { margin: 0 0 18px; font-size: 13px; color: #94a3b8; line-height: 1.5; }
+      #error-box {
+        margin-top: 12px;
         font-size: 12px;
-        color: #38bdf8;
-        min-height: 18px;
+        color: #f87171;
+        word-break: break-word;
       }
     </style>
   </head>
   <body>
     <div id="hud">
       <div>
-        <span id="dot" class="badge"></span>
-        <span id="status">Checking target...</span>
+        <span id="dot" class="dot"></span>
+        <span id="status">Ready to start camera</span>
       </div>
       <div id="telemetry">Tilt: 0° | Span: 0°</div>
     </div>
 
-    <!-- Fallback Setup Overlay when ./qr-sticker.mind is not present -->
-    <div id="setup-overlay" style="display: none;">
-      <div class="card">
-        <h2>Load QR Sticker Image</h2>
+    <div id="start-screen">
+      <div class="panel">
+        <h2>QR AR Hologram Scanner</h2>
         <p>
-          <code>./qr-sticker.mind</code> wasn't found in this folder. Select your saved QR sticker PNG/JPG below to compile it automatically and start the AR camera, or download the compiled <code>.mind</code> file for permanent use.
+          Tap below to grant camera access. Point at any QR sticker to project a 3D hologram that tilts and spins with the sticker's movement.
         </p>
-        <input type="file" id="file-input" accept="image/png, image/jpeg, image/webp" />
-        <button class="btn" id="pick-btn">Select QR Sticker Image (.png / .jpg)</button>
-        <button class="btn secondary" id="download-mind-btn" style="display: none;">Download qr-sticker.mind</button>
-        <div id="progress-text"></div>
+        <button id="start-btn" style="width: 100%; font-size: 15px; padding: 13px;">Start Camera</button>
+        <div id="error-box"></div>
       </div>
     </div>
 
-    <div id="ar-root"></div>
+    <div id="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="ar-canvas"></canvas>
+      <canvas id="scan-canvas"></canvas>
+    </div>
 
-    <!-- MindAR Compiler UMD bundle for in-browser .mind generation -->
-    <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image.prod.js"></script>
+    <div id="controls" style="display: none;">
+      <button id="lock-btn" class="secondary" disabled>Lock This QR Only</button>
+      <button id="switch-cam-btn" class="secondary">Flip Camera</button>
+    </div>
 
-    <script type="module">
-      import * as THREE from "three";
-      import { MindARThree } from "mindar-image-three";
+    <script>
+      const video = document.getElementById("video");
+      const arCanvas = document.getElementById("ar-canvas");
+      const arCtx = arCanvas.getContext("2d");
+      const scanCanvas = document.getElementById("scan-canvas");
+      const scanCtx = scanCanvas.getContext("2d", { willReadFrequently: true });
 
+      const startScreen = document.getElementById("start-screen");
+      const startBtn = document.getElementById("start-btn");
+      const errorBox = document.getElementById("error-box");
+      const controlsEl = document.getElementById("controls");
+      const lockBtn = document.getElementById("lock-btn");
+      const switchCamBtn = document.getElementById("switch-cam-btn");
       const statusEl = document.getElementById("status");
       const dotEl = document.getElementById("dot");
       const telemetryEl = document.getElementById("telemetry");
-      const overlayEl = document.getElementById("setup-overlay");
-      const pickBtn = document.getElementById("pick-btn");
-      const fileInput = document.getElementById("file-input");
-      const downloadBtn = document.getElementById("download-mind-btn");
-      const progressText = document.getElementById("progress-text");
 
-      let compiledBuffer = null;
+      let currentStream = null;
+      let useEnvironmentCamera = true;
+      let lockedQrPayload = null; // If set, ONLY this specific QR triggers the AR animation
+      let lastSeenPayload = null;
 
-      function setStatus(text, state = "warn") {
-        statusEl.textContent = text;
-        dotEl.className = "badge" + (state === "active" ? " active" : state === "error" ? " error" : "");
+      // Smoothed pose state
+      const pose = {
+        active: false,
+        lostFrames: 0,
+        cx: 0,
+        cy: 0,
+        size: 120,
+        yaw: 0,      // In-plane rotation (span/twist)
+        tiltX: 0,    // Horizontal perspective tilt
+        tiltY: 0,    // Vertical perspective tilt
+        spinPhase: 0,
+        prevYaw: 0
+      };
+
+      function setStatus(msg, state = "warn") {
+        statusEl.textContent = msg;
+        dotEl.className = "dot" + (state === "live" ? " live" : state === "err" ? " err" : "");
       }
 
-      async function startARWithTarget(targetSrc) {
-        overlayEl.style.display = "none";
-        setStatus("Initializing AR engine...");
-
-        const mindarThree = new MindARThree({
-          container: document.querySelector("#ar-root"),
-          imageTargetSrc: targetSrc,
-          filterMinCF: 0.0005,
-          filterBeta: 0.01
-        });
-
-        const { renderer, scene, camera } = mindarThree;
-
-        scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.4));
-        const dirLight = new THREE.DirectionalLight(0x38bdf8, 2.0);
-        dirLight.position.set(1, 2, 3);
-        scene.add(dirLight);
-
-        const anchor = mindarThree.addAnchor(0);
-        let isTargetVisible = false;
-
-        anchor.onTargetFound = () => {
-          isTargetVisible = true;
-          setStatus("QR Locked — Move or tilt sticker", "active");
-        };
-
-        anchor.onTargetLost = () => {
-          isTargetVisible = false;
-          setStatus("Searching for QR sticker...", "warn");
-        };
-
-        const rig = new THREE.Group();
-        anchor.group.add(rig);
-
-        // Base ring on QR plane
-        const baseRing = new THREE.Mesh(
-          new THREE.RingGeometry(0.32, 0.36, 48),
-          new THREE.MeshBasicMaterial({
-            color: 0x38bdf8,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.75
-          })
-        );
-        baseRing.position.z = 0.02;
-        rig.add(baseRing);
-
-        // Floating animated hologram core
-        const core = new THREE.Mesh(
-          new THREE.TorusKnotGeometry(0.18, 0.05, 100, 16),
-          new THREE.MeshStandardMaterial({
-            color: 0x38bdf8,
-            emissive: 0x0284c7,
-            emissiveIntensity: 0.4,
-            metalness: 0.35,
-            roughness: 0.2
-          })
-        );
-        core.position.z = 0.22;
-        rig.add(core);
-
-        // Orbiting satellite
-        const satPivot = new THREE.Group();
-        satPivot.position.z = 0.22;
-        const satellite = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.045, 0),
-          new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xbe123c, emissiveIntensity: 0.5 })
-        );
-        satellite.position.x = 0.32;
-        satPivot.add(satellite);
-        rig.add(satPivot);
-
-        setStatus("Requesting camera permission...");
-        await mindarThree.start();
-        setStatus("Camera active — Point at QR sticker", "warn");
-
-        const euler = new THREE.Euler();
-        const currentPos = new THREE.Vector3();
-        const prevPos = new THREE.Vector3();
-        let prevZAngle = 0;
-        let smoothedTiltX = 0;
-        let smoothedTiltY = 0;
-        let spinVelocity = 0.02;
-
-        renderer.setAnimationLoop(() => {
-          if (isTargetVisible) {
-            euler.setFromQuaternion(anchor.group.quaternion, "YXZ");
-            anchor.group.getWorldPosition(currentPos);
-
-            let deltaRotZ = euler.z - prevZAngle;
-            if (deltaRotZ > Math.PI) deltaRotZ -= Math.PI * 2;
-            if (deltaRotZ < -Math.PI) deltaRotZ += Math.PI * 2;
-            prevZAngle = euler.z;
-
-            const panDeltaX = THREE.MathUtils.clamp(currentPos.x - prevPos.x, -0.2, 0.2);
-            const panDeltaY = THREE.MathUtils.clamp(currentPos.y - prevPos.y, -0.2, 0.2);
-            prevPos.copy(currentPos);
-
-            const targetTiltX = THREE.MathUtils.clamp(euler.x * 0.55 - panDeltaY * 4.0, -0.8, 0.8);
-            const targetTiltY = THREE.MathUtils.clamp(euler.y * 0.55 + panDeltaX * 4.0, -0.8, 0.8);
-
-            smoothedTiltX = THREE.MathUtils.lerp(smoothedTiltX, targetTiltX, 0.18);
-            smoothedTiltY = THREE.MathUtils.lerp(smoothedTiltY, targetTiltY, 0.18);
-
-            rig.rotation.x = smoothedTiltX;
-            rig.rotation.y = smoothedTiltY;
-
-            spinVelocity = THREE.MathUtils.lerp(spinVelocity, 0.02 + deltaRotZ * 1.8, 0.2);
-            core.rotation.z += spinVelocity;
-            core.rotation.x += 0.01;
-            satPivot.rotation.z -= spinVelocity * 1.6;
-
-            const tiltDeg = Math.round(THREE.MathUtils.radToDeg(euler.x));
-            const spanDeg = Math.round(THREE.MathUtils.radToDeg(euler.z));
-            telemetryEl.textContent = `Tilt: ${tiltDeg}° | Span: ${spanDeg}°`;
-          }
-
-          renderer.render(scene, camera);
-        });
-      }
-
-      // Compile uploaded PNG/JPG directly into a .mind Blob URL
-      pickBtn.addEventListener("click", () => fileInput.click());
-
-      fileInput.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
+      async function startCamera() {
+        errorBox.textContent = "";
+        startBtn.disabled = true;
+        startBtn.textContent = "Requesting camera...";
 
         try {
-          pickBtn.disabled = true;
-          progressText.textContent = "Loading image...";
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error("Camera API unavailable. Ensure you are on HTTPS and outside an in-app browser.");
+          }
 
-          const img = new Image();
-          img.src = URL.createObjectURL(file);
-          await img.decode();
+          if (currentStream) {
+            currentStream.getTracks().forEach((t) => t.stop());
+          }
 
-          const compiler = new window.MINDAR.IMAGE.Compiler();
-          await compiler.compileImageTargets([img], (progress) => {
-            progressText.textContent = `Compiling AR features: ${Math.round(progress)}%`;
-          });
-
-          compiledBuffer = await compiler.exportData();
-          const mindBlob = new Blob([compiledBuffer], { type: "application/octet-stream" });
-          const mindUrl = URL.createObjectURL(mindBlob);
-
-          downloadBtn.style.display = "inline-block";
-          downloadBtn.onclick = () => {
-            const a = document.createElement("a");
-            a.href = mindUrl;
-            a.download = "qr-sticker.mind";
-            a.click();
+          // Try rear camera on mobile first, cleanly fall back to any webcam on desktop
+          const constraints = {
+            audio: false,
+            video: {
+              facingMode: useEnvironmentCamera ? { ideal: "environment" } : "user",
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            }
           };
 
-          await startARWithTarget(mindUrl);
+          try {
+            currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+          } catch {
+            currentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          }
+
+          video.srcObject = currentStream;
+          await video.play();
+
+          startScreen.style.display = "none";
+          controlsEl.style.display = "flex";
+          setStatus("Camera live — Point at QR sticker", "warn");
+
+          requestAnimationFrame(processLoop);
         } catch (err) {
-          progressText.textContent = "Compile error: " + (err?.message || err);
-          pickBtn.disabled = false;
+          startBtn.disabled = false;
+          startBtn.textContent = "Retry Camera";
+          const msg = `${err.name || "Error"}: ${err.message || err}`;
+          errorBox.textContent = msg;
+          setStatus("Camera blocked or unavailable", "err");
+        }
+      }
+
+      startBtn.addEventListener("click", startCamera);
+
+      switchCamBtn.addEventListener("click", () => {
+        useEnvironmentCamera = !useEnvironmentCamera;
+        startCamera();
+      });
+
+      lockBtn.addEventListener("click", () => {
+        if (lockedQrPayload) {
+          lockedQrPayload = null;
+          lockBtn.textContent = "Lock This QR Only";
+          setStatus("Unlocked — Tracking any QR", "warn");
+        } else if (lastSeenPayload) {
+          lockedQrPayload = lastSeenPayload;
+          lockBtn.textContent = "Unlock Specific QR";
+          setStatus("Locked to target QR", "live");
         }
       });
 
-      // Boot sequence: try ./qr-sticker.mind first, otherwise open image picker
-      (async () => {
-        try {
-          const res = await fetch("./qr-sticker.mind", { cache: "no-store" });
-          if (res.ok) {
-            await startARWithTarget("./qr-sticker.mind");
-          } else {
-            setStatus("Select QR sticker image to compile", "warn");
-            overlayEl.style.display = "flex";
-          }
-        } catch {
-          setStatus("Select QR sticker image to compile", "warn");
-          overlayEl.style.display = "flex";
+      // Map video coordinates to displayed object-fit: cover canvas coordinates
+      function mapVideoToScreen(vx, vy, vw, vh, sw, sh) {
+        const videoRatio = vw / vh;
+        const screenRatio = sw / sh;
+        let scale, offsetX = 0, offsetY = 0;
+
+        if (screenRatio > videoRatio) {
+          scale = sw / vw;
+          offsetY = (sh - vh * scale) / 2;
+        } else {
+          scale = sh / vh;
+          offsetX = (sw - vw * scale) / 2;
         }
-      })();
+        return { x: vx * scale + offsetX, y: vy * scale + offsetY, scale };
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      // Project a 3D point (x, y, z) using sticker center, scale, yaw (span), and perspective tilt
+      function project3D(x, y, z, p) {
+        // 1. Spin around Z (sticker yaw)
+        const cosZ = Math.cos(p.yaw);
+        const sinZ = Math.sin(p.yaw);
+        let rx = x * cosZ - y * sinZ;
+        let ry = x * sinZ + y * cosZ;
+        let rz = z;
+
+        // 2. Apply sticker tilt around X and Y
+        const cosY = Math.cos(p.tiltX);
+        const sinY = Math.sin(p.tiltX);
+        const tx = rx * cosY + rz * sinY;
+        let tz = -rx * sinY + rz * cosY;
+
+        const cosX = Math.cos(p.tiltY);
+        const sinX = Math.sin(p.tiltY);
+        const ty = ry * cosX - tz * sinX;
+        tz = ry * sinX + tz * cosX;
+
+        // 3. Perspective foreshortening
+        const fov = 3.2;
+        const persp = fov / (fov + tz);
+
+        return {
+          x: p.cx + tx * p.size * persp,
+          y: p.cy + ty * p.size * persp,
+          z: tz
+        };
+      }
+
+      function drawHologram(p) {
+        const ctx = arCtx;
+        ctx.save();
+
+        // 1. Base glowing square frame aligned to QR sticker
+        const baseCorners = [
+          project3D(-0.58, -0.58, 0, p),
+          project3D( 0.58, -0.58, 0, p),
+          project3D( 0.58,  0.58, 0, p),
+          project3D(-0.58,  0.58, 0, p)
+        ];
+
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.9)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        baseCorners.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.closePath();
+        ctx.stroke();
+
+        // 2. Vertical holographic projection beams rising out of the QR
+        const topCorners = [
+          project3D(-0.42, -0.42, -0.65, p),
+          project3D( 0.42, -0.42, -0.65, p),
+          project3D( 0.42,  0.42, -0.65, p),
+          project3D(-0.42,  0.42, -0.65, p)
+        ];
+
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 4; i++) {
+          ctx.beginPath();
+          ctx.moveTo(baseCorners[i].x, baseCorners[i].y);
+          ctx.lineTo(topCorners[i].x, topCorners[i].y);
+          ctx.stroke();
+        }
+
+        // 3. Spinning 3D Octahedron / Gyro Core floating above the QR
+        const r = 0.36;
+        const zCenter = -0.55 + Math.sin(p.spinPhase * 1.5) * 0.06;
+        const ringPts = [];
+        const segments = 12;
+
+        for (let i = 0; i < segments; i++) {
+          const a = (i / segments) * Math.PI * 2 + p.spinPhase;
+          ringPts.push(project3D(Math.cos(a) * r, Math.sin(a) * r, zCenter, p));
+        }
+
+        const apexTop = project3D(0, 0, zCenter - 0.38, p);
+        const apexBot = project3D(0, 0, zCenter + 0.32, p);
+
+        // Draw wireframe edges from apexes to spinning ring
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ringPts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(125, 211, 252, 0.75)";
+        ctx.lineWidth = 1.3;
+        for (let i = 0; i < segments; i += 2) {
+          ctx.beginPath();
+          ctx.moveTo(apexTop.x, apexTop.y);
+          ctx.lineTo(ringPts[i].x, ringPts[i].y);
+          ctx.lineTo(apexBot.x, apexBot.y);
+          ctx.stroke();
+        }
+
+        // Orbiting satellite pulse
+        const satAngle = -p.spinPhase * 2.2;
+        const sat = project3D(Math.cos(satAngle) * 0.52, Math.sin(satAngle) * 0.52, zCenter, p);
+        ctx.fillStyle = "#f43f5e";
+        ctx.beginPath();
+        ctx.arc(sat.x, sat.y, Math.max(4, p.size * 0.035), 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function processLoop() {
+        const sw = (arCanvas.width = window.innerWidth);
+        const sh = (arCanvas.height = window.innerHeight);
+        arCtx.clearRect(0, 0, sw, sh);
+
+        if (video.readyState >= video.HAVE_ENOUGH_DATA && window.jsQR) {
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+
+          // Downscale scan frame for smooth 60fps mobile detection
+          const targetW = 480;
+          const scaleFactor = targetW / vw;
+          const scanW = targetW;
+          const scanH = Math.round(vh * scaleFactor);
+
+          scanCanvas.width = scanW;
+          scanCanvas.height = scanH;
+          scanCtx.drawImage(video, 0, 0, scanW, scanH);
+
+          const imgData = scanCtx.getImageData(0, 0, scanW, scanH);
+          const code = window.jsQR(imgData.data, scanW, scanH, { inversionAttempts: "dontInvert" });
+
+          const matchesTarget = code && (!lockedQrPayload || code.data === lockedQrPayload);
+
+          if (matchesTarget) {
+            lastSeenPayload = code.data;
+            lockBtn.disabled = false;
+
+            const loc = code.location;
+            const inv = 1 / scaleFactor;
+
+            const tl = mapVideoToScreen(loc.topLeftCorner.x * inv, loc.topLeftCorner.y * inv, vw, vh, sw, sh);
+            const tr = mapVideoToScreen(loc.topRightCorner.x * inv, loc.topRightCorner.y * inv, vw, vh, sw, sh);
+            const br = mapVideoToScreen(loc.bottomRightCorner.x * inv, loc.bottomRightCorner.y * inv, vw, vh, sw, sh);
+            const bl = mapVideoToScreen(loc.bottomLeftCorner.x * inv, loc.bottomLeftCorner.y * inv, vw, vh, sw, sh);
+
+            // Center & edge lengths in screen pixels
+            const cx = (tl.x + tr.x + br.x + bl.x) / 4;
+            const cy = (tl.y + tr.y + br.y + bl.y) / 4;
+
+            const topLen = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+            const botLen = Math.hypot(br.x - bl.x, br.y - bl.y);
+            const leftLen = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+            const rightLen = Math.hypot(br.x - tr.x, br.y - tr.y);
+
+            const avgSize = (topLen + botLen + leftLen + rightLen) / 4;
+
+            // 1. In-plane rotation (span / twist) from top edge vector
+            const yaw = Math.atan2(tr.y - tl.y, tr.x - tl.x);
+
+            // 2. Perspective tilt derived from foreshortening of opposite QR edges
+            const rawTiltX = Math.max(-1.1, Math.min(1.1, ((rightLen - leftLen) / Math.max(1, avgSize)) * 2.6));
+            const rawTiltY = Math.max(-1.1, Math.min(1.1, ((botLen - topLen) / Math.max(1, avgSize)) * 2.6));
+
+            if (!pose.active) {
+              pose.cx = cx;
+              pose.cy = cy;
+              pose.size = avgSize;
+              pose.yaw = yaw;
+              pose.prevYaw = yaw;
+              pose.tiltX = rawTiltX;
+              pose.tiltY = rawTiltY;
+            } else {
+              pose.cx = lerp(pose.cx, cx, 0.35);
+              pose.cy = lerp(pose.cy, cy, 0.35);
+              pose.size = lerp(pose.size, avgSize, 0.35);
+
+              // Shortest-angle interpolation for yaw
+              let diff = yaw - pose.yaw;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              pose.yaw += diff * 0.35;
+
+              pose.tiltX = lerp(pose.tiltX, rawTiltX, 0.25);
+              pose.tiltY = lerp(pose.tiltY, rawTiltY, 0.25);
+            }
+
+            // Add sticker twist delta into hologram spin speed
+            let yawDelta = pose.yaw - pose.prevYaw;
+            while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+            while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+            pose.prevYaw = pose.yaw;
+            pose.spinPhase += 0.03 + yawDelta * 1.4;
+
+            pose.active = true;
+            pose.lostFrames = 0;
+
+            setStatus(lockedQrPayload ? "Target QR Locked" : "QR Detected — Tap Lock to bind", "live");
+            const tiltDeg = Math.round(((pose.tiltX + pose.tiltY) * 180) / Math.PI);
+            const spanDeg = Math.round((pose.yaw * 180) / Math.PI);
+            telemetryEl.textContent = `Tilt: ${tiltDeg}° | Span: ${spanDeg}°`;
+          } else {
+            pose.lostFrames++;
+            if (pose.lostFrames > 8) {
+              pose.active = false;
+              setStatus(lockedQrPayload ? "Searching for locked QR..." : "Scanning for QR sticker...", "warn");
+            }
+          }
+        }
+
+        if (pose.active) {
+          drawHologram(pose);
+        }
+
+        requestAnimationFrame(processLoop);
+      }
     </script>
   </body>
 </html>
