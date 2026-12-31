@@ -3,11 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>QR AR Hologram Tracker</title>
-    <!-- Reliable single-script QR corner detector -->
+    <title>QR AR Hologram</title>
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
     <style>
-      * { box-sizing: border-box; }
+      *, *::before, *::after { box-sizing: border-box; }
       html, body {
         margin: 0;
         padding: 0;
@@ -34,70 +33,24 @@
       canvas#ar-canvas { z-index: 2; pointer-events: none; }
       canvas#scan-canvas { display: none; }
 
-      /* Top HUD */
-      #hud {
+      /* Minimal Scanning indicator (hidden once QR is locked) */
+      #scan-pill {
         position: fixed;
-        top: 12px;
-        left: 12px;
-        right: 12px;
+        top: 18px;
+        left: 50%;
+        transform: translateX(-50%);
         z-index: 10;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 10px;
-        background: rgba(12, 15, 22, 0.82);
+        background: rgba(12, 15, 22, 0.78);
         backdrop-filter: blur(8px);
         border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 12px;
-        padding: 10px 14px;
+        border-radius: 999px;
+        padding: 8px 18px;
         font-size: 13px;
+        letter-spacing: 0.02em;
+        color: #e2e8f0;
+        pointer-events: none;
+        display: none;
       }
-      .dot {
-        display: inline-block;
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: #f59e0b;
-        margin-right: 8px;
-      }
-      .dot.live { background: #10b981; box-shadow: 0 0 8px #10b981; }
-      .dot.err { background: #ef4444; }
-      #telemetry {
-        font-variant-numeric: tabular-nums;
-        color: #94a3b8;
-        font-size: 12px;
-        white-space: nowrap;
-      }
-
-      /* Bottom Controls */
-      #controls {
-        position: fixed;
-        bottom: 18px;
-        left: 14px;
-        right: 14px;
-        z-index: 10;
-        display: flex;
-        justify-content: center;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      button {
-        border: none;
-        border-radius: 10px;
-        padding: 11px 16px;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        background: #0284c7;
-        color: #fff;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
-      }
-      button:active { transform: scale(0.98); }
-      button.secondary {
-        background: rgba(30, 41, 59, 0.9);
-        border: 1px solid rgba(255, 255, 255, 0.16);
-      }
-      button:disabled { opacity: 0.45; cursor: not-allowed; }
 
       /* Start Screen Overlay */
       #start-screen {
@@ -111,7 +64,7 @@
         padding: 20px;
       }
       .panel {
-        max-width: 400px;
+        max-width: 360px;
         width: 100%;
         background: #131722;
         border: 1px solid rgba(255, 255, 255, 0.14);
@@ -119,8 +72,25 @@
         padding: 24px;
         text-align: center;
       }
-      .panel h2 { margin: 0 0 8px; font-size: 19px; }
-      .panel p { margin: 0 0 18px; font-size: 13px; color: #94a3b8; line-height: 1.5; }
+      .panel p {
+        margin: 0 0 18px;
+        font-size: 14px;
+        color: #94a3b8;
+        line-height: 1.5;
+      }
+      button {
+        border: none;
+        border-radius: 10px;
+        padding: 13px 18px;
+        width: 100%;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        background: #0284c7;
+        color: #fff;
+      }
+      button:active { transform: scale(0.98); }
+      button:disabled { opacity: 0.5; cursor: not-allowed; }
       #error-box {
         margin-top: 12px;
         font-size: 12px;
@@ -130,21 +100,12 @@
     </style>
   </head>
   <body>
-    <div id="hud">
-      <div>
-        <span id="dot" class="dot"></span>
-        <span id="status">Ready to start camera</span>
-      </div>
-      <div id="telemetry">Tilt: 0° | Span: 0°</div>
-    </div>
+    <div id="scan-pill">Scanning...</div>
 
     <div id="start-screen">
       <div class="panel">
-        <h2>QR AR Hologram Scanner</h2>
-        <p>
-          Tap below to grant camera access. Point at any QR sticker to project a 3D hologram that tilts and spins with the sticker's movement.
-        </p>
-        <button id="start-btn" style="width: 100%; font-size: 15px; padding: 13px;">Start Camera</button>
+        <p>Allow camera access to scan a QR code.</p>
+        <button id="start-btn">Start Camera</button>
         <div id="error-box"></div>
       </div>
     </div>
@@ -153,11 +114,6 @@
       <video id="video" playsinline muted autoplay></video>
       <canvas id="ar-canvas"></canvas>
       <canvas id="scan-canvas"></canvas>
-    </div>
-
-    <div id="controls" style="display: none;">
-      <button id="lock-btn" class="secondary" disabled>Lock This QR Only</button>
-      <button id="switch-cam-btn" class="secondary">Flip Camera</button>
     </div>
 
     <script>
@@ -170,63 +126,59 @@
       const startScreen = document.getElementById("start-screen");
       const startBtn = document.getElementById("start-btn");
       const errorBox = document.getElementById("error-box");
-      const controlsEl = document.getElementById("controls");
-      const lockBtn = document.getElementById("lock-btn");
-      const switchCamBtn = document.getElementById("switch-cam-btn");
-      const statusEl = document.getElementById("status");
-      const dotEl = document.getElementById("dot");
-      const telemetryEl = document.getElementById("telemetry");
+      const scanPill = document.getElementById("scan-pill");
 
       let currentStream = null;
-      let useEnvironmentCamera = true;
-      let lockedQrPayload = null; // If set, ONLY this specific QR triggers the AR animation
-      let lastSeenPayload = null;
+      let rafId = null;
+      let lastTime = performance.now();
 
-      // Smoothed pose state
       const pose = {
         active: false,
         lostFrames: 0,
         cx: 0,
         cy: 0,
         size: 120,
-        yaw: 0,      // In-plane rotation (span/twist)
-        tiltX: 0,    // Horizontal perspective tilt
-        tiltY: 0,    // Vertical perspective tilt
+        yaw: 0,
+        tiltX: 0,
+        tiltY: 0,
         spinPhase: 0,
-        prevYaw: 0
+        lastRawYaw: 0
       };
 
-      function setStatus(msg, state = "warn") {
-        statusEl.textContent = msg;
-        dotEl.className = "dot" + (state === "live" ? " live" : state === "err" ? " err" : "");
+      function normalizeAngle(a) {
+        while (a > Math.PI) a -= Math.PI * 2;
+        while (a < -Math.PI) a += Math.PI * 2;
+        return a;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
       }
 
       async function startCamera() {
         errorBox.textContent = "";
         startBtn.disabled = true;
-        startBtn.textContent = "Requesting camera...";
+        startBtn.textContent = "Opening camera...";
 
         try {
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            throw new Error("Camera API unavailable. Ensure you are on HTTPS and outside an in-app browser.");
+            throw new Error("Camera unavailable. Open this link in Chrome or Safari over HTTPS.");
           }
 
+          if (rafId) cancelAnimationFrame(rafId);
           if (currentStream) {
             currentStream.getTracks().forEach((t) => t.stop());
           }
 
-          // Try rear camera on mobile first, cleanly fall back to any webcam on desktop
-          const constraints = {
-            audio: false,
-            video: {
-              facingMode: useEnvironmentCamera ? { ideal: "environment" } : "user",
-              width: { ideal: 1280 },
-              height: { ideal: 720 }
-            }
-          };
-
           try {
-            currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+            currentStream = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: {
+                facingMode: { ideal: "environment" },
+                width: { ideal: 1280 },
+                height: { ideal: 720 }
+              }
+            });
           } catch {
             currentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
           }
@@ -235,39 +187,19 @@
           await video.play();
 
           startScreen.style.display = "none";
-          controlsEl.style.display = "flex";
-          setStatus("Camera live — Point at QR sticker", "warn");
+          scanPill.style.display = "block";
 
-          requestAnimationFrame(processLoop);
+          lastTime = performance.now();
+          rafId = requestAnimationFrame(processLoop);
         } catch (err) {
           startBtn.disabled = false;
-          startBtn.textContent = "Retry Camera";
-          const msg = `${err.name || "Error"}: ${err.message || err}`;
-          errorBox.textContent = msg;
-          setStatus("Camera blocked or unavailable", "err");
+          startBtn.textContent = "Start Camera";
+          errorBox.textContent = `${err.name || "Error"}: ${err.message || err}`;
         }
       }
 
       startBtn.addEventListener("click", startCamera);
 
-      switchCamBtn.addEventListener("click", () => {
-        useEnvironmentCamera = !useEnvironmentCamera;
-        startCamera();
-      });
-
-      lockBtn.addEventListener("click", () => {
-        if (lockedQrPayload) {
-          lockedQrPayload = null;
-          lockBtn.textContent = "Lock This QR Only";
-          setStatus("Unlocked — Tracking any QR", "warn");
-        } else if (lastSeenPayload) {
-          lockedQrPayload = lastSeenPayload;
-          lockBtn.textContent = "Unlock Specific QR";
-          setStatus("Locked to target QR", "live");
-        }
-      });
-
-      // Map video coordinates to displayed object-fit: cover canvas coordinates
       function mapVideoToScreen(vx, vy, vw, vh, sw, sh) {
         const videoRatio = vw / vh;
         const screenRatio = sw / sh;
@@ -280,23 +212,16 @@
           scale = sh / vh;
           offsetX = (sw - vw * scale) / 2;
         }
-        return { x: vx * scale + offsetX, y: vy * scale + offsetY, scale };
+        return { x: vx * scale + offsetX, y: vy * scale + offsetY };
       }
 
-      function lerp(a, b, t) {
-        return a + (b - a) * t;
-      }
-
-      // Project a 3D point (x, y, z) using sticker center, scale, yaw (span), and perspective tilt
       function project3D(x, y, z, p) {
-        // 1. Spin around Z (sticker yaw)
         const cosZ = Math.cos(p.yaw);
         const sinZ = Math.sin(p.yaw);
-        let rx = x * cosZ - y * sinZ;
-        let ry = x * sinZ + y * cosZ;
-        let rz = z;
+        const rx = x * cosZ - y * sinZ;
+        const ry = x * sinZ + y * cosZ;
+        const rz = z;
 
-        // 2. Apply sticker tilt around X and Y
         const cosY = Math.cos(p.tiltX);
         const sinY = Math.sin(p.tiltX);
         const tx = rx * cosY + rz * sinY;
@@ -307,14 +232,12 @@
         const ty = ry * cosX - tz * sinX;
         tz = ry * sinX + tz * cosX;
 
-        // 3. Perspective foreshortening
         const fov = 3.2;
         const persp = fov / (fov + tz);
 
         return {
           x: p.cx + tx * p.size * persp,
-          y: p.cy + ty * p.size * persp,
-          z: tz
+          y: p.cy + ty * p.size * persp
         };
       }
 
@@ -322,7 +245,7 @@
         const ctx = arCtx;
         ctx.save();
 
-        // 1. Base glowing square frame aligned to QR sticker
+        // Base square frame around QR
         const baseCorners = [
           project3D(-0.58, -0.58, 0, p),
           project3D( 0.58, -0.58, 0, p),
@@ -337,7 +260,7 @@
         ctx.closePath();
         ctx.stroke();
 
-        // 2. Vertical holographic projection beams rising out of the QR
+        // Rising hologram corner beams
         const topCorners = [
           project3D(-0.42, -0.42, -0.65, p),
           project3D( 0.42, -0.42, -0.65, p),
@@ -354,7 +277,7 @@
           ctx.stroke();
         }
 
-        // 3. Spinning 3D Octahedron / Gyro Core floating above the QR
+        // Floating 3D spinning core
         const r = 0.36;
         const zCenter = -0.55 + Math.sin(p.spinPhase * 1.5) * 0.06;
         const ringPts = [];
@@ -368,7 +291,6 @@
         const apexTop = project3D(0, 0, zCenter - 0.38, p);
         const apexBot = project3D(0, 0, zCenter + 0.32, p);
 
-        // Draw wireframe edges from apexes to spinning ring
         ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -386,7 +308,7 @@
           ctx.stroke();
         }
 
-        // Orbiting satellite pulse
+        // Orbiting satellite dot
         const satAngle = -p.spinPhase * 2.2;
         const sat = project3D(Math.cos(satAngle) * 0.52, Math.sin(satAngle) * 0.52, zCenter, p);
         ctx.fillStyle = "#f43f5e";
@@ -397,111 +319,106 @@
         ctx.restore();
       }
 
-      function processLoop() {
-        const sw = (arCanvas.width = window.innerWidth);
-        const sh = (arCanvas.height = window.innerHeight);
+      let frameCount = 0;
+      const SCAN_EVERY = 3;
+      const MAX_LOST_FRAMES = 25;
+
+      function processLoop(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+        frameCount++;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const sw = window.innerWidth;
+        const sh = window.innerHeight;
+        const targetCanvasW = Math.round(sw * dpr);
+        const targetCanvasH = Math.round(sh * dpr);
+
+        if (arCanvas.width !== targetCanvasW || arCanvas.height !== targetCanvasH) {
+          arCanvas.width = targetCanvasW;
+          arCanvas.height = targetCanvasH;
+        }
+        arCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         arCtx.clearRect(0, 0, sw, sh);
 
-        if (video.readyState >= video.HAVE_ENOUGH_DATA && window.jsQR) {
-          const vw = video.videoWidth;
-          const vh = video.videoHeight;
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
 
-          // Downscale scan frame for smooth 60fps mobile detection
-          const targetW = 480;
+        if (video.readyState >= video.HAVE_ENOUGH_DATA && vw && vh && window.jsQR && frameCount % SCAN_EVERY === 0) {
+          const targetW = Math.min(360, vw);
           const scaleFactor = targetW / vw;
-          const scanW = targetW;
           const scanH = Math.round(vh * scaleFactor);
 
-          scanCanvas.width = scanW;
+          scanCanvas.width = targetW;
           scanCanvas.height = scanH;
-          scanCtx.drawImage(video, 0, 0, scanW, scanH);
+          scanCtx.drawImage(video, 0, 0, targetW, scanH);
 
-          const imgData = scanCtx.getImageData(0, 0, scanW, scanH);
-          const code = window.jsQR(imgData.data, scanW, scanH, { inversionAttempts: "dontInvert" });
+          const imgData = scanCtx.getImageData(0, 0, targetW, scanH);
+          const code = window.jsQR(imgData.data, targetW, scanH, { inversionAttempts: "dontInvert" });
 
-          const matchesTarget = code && (!lockedQrPayload || code.data === lockedQrPayload);
-
-          if (matchesTarget) {
-            lastSeenPayload = code.data;
-            lockBtn.disabled = false;
-
+          if (code) {
             const loc = code.location;
             const inv = 1 / scaleFactor;
-
             const tl = mapVideoToScreen(loc.topLeftCorner.x * inv, loc.topLeftCorner.y * inv, vw, vh, sw, sh);
             const tr = mapVideoToScreen(loc.topRightCorner.x * inv, loc.topRightCorner.y * inv, vw, vh, sw, sh);
             const br = mapVideoToScreen(loc.bottomRightCorner.x * inv, loc.bottomRightCorner.y * inv, vw, vh, sw, sh);
             const bl = mapVideoToScreen(loc.bottomLeftCorner.x * inv, loc.bottomLeftCorner.y * inv, vw, vh, sw, sh);
 
-            // Center & edge lengths in screen pixels
             const cx = (tl.x + tr.x + br.x + bl.x) / 4;
             const cy = (tl.y + tr.y + br.y + bl.y) / 4;
-
             const topLen = Math.hypot(tr.x - tl.x, tr.y - tl.y);
             const botLen = Math.hypot(br.x - bl.x, br.y - bl.y);
             const leftLen = Math.hypot(bl.x - tl.x, bl.y - tl.y);
             const rightLen = Math.hypot(br.x - tr.x, br.y - tr.y);
-
             const avgSize = (topLen + botLen + leftLen + rightLen) / 4;
 
-            // 1. In-plane rotation (span / twist) from top edge vector
-            const yaw = Math.atan2(tr.y - tl.y, tr.x - tl.x);
-
-            // 2. Perspective tilt derived from foreshortening of opposite QR edges
-            const rawTiltX = Math.max(-1.1, Math.min(1.1, ((rightLen - leftLen) / Math.max(1, avgSize)) * 2.6));
-            const rawTiltY = Math.max(-1.1, Math.min(1.1, ((botLen - topLen) / Math.max(1, avgSize)) * 2.6));
+            const rawYaw = Math.atan2(tr.y - tl.y, tr.x - tl.x);
+            const rawTiltX = Math.max(-0.7, Math.min(0.7, ((rightLen - leftLen) / Math.max(1, avgSize)) * 1.2));
+            const rawTiltY = Math.max(-0.7, Math.min(0.7, ((botLen - topLen) / Math.max(1, avgSize)) * 1.2));
 
             if (!pose.active) {
               pose.cx = cx;
               pose.cy = cy;
               pose.size = avgSize;
-              pose.yaw = yaw;
-              pose.prevYaw = yaw;
+              pose.yaw = rawYaw;
+              pose.lastRawYaw = rawYaw;
               pose.tiltX = rawTiltX;
               pose.tiltY = rawTiltY;
             } else {
-              pose.cx = lerp(pose.cx, cx, 0.35);
-              pose.cy = lerp(pose.cy, cy, 0.35);
-              pose.size = lerp(pose.size, avgSize, 0.35);
+              const rawDelta = normalizeAngle(rawYaw - pose.lastRawYaw);
+              pose.lastRawYaw = rawYaw;
+              const gatedDelta = Math.abs(rawDelta) < 0.015 ? 0 : rawDelta;
+              pose.spinPhase += gatedDelta * 0.9;
 
-              // Shortest-angle interpolation for yaw
-              let diff = yaw - pose.yaw;
-              while (diff > Math.PI) diff -= Math.PI * 2;
-              while (diff < -Math.PI) diff += Math.PI * 2;
-              pose.yaw += diff * 0.35;
-
-              pose.tiltX = lerp(pose.tiltX, rawTiltX, 0.25);
-              pose.tiltY = lerp(pose.tiltY, rawTiltY, 0.25);
+              pose.cx = lerp(pose.cx, cx, 0.22);
+              pose.cy = lerp(pose.cy, cy, 0.22);
+              pose.size = lerp(pose.size, avgSize, 0.22);
+              pose.yaw = normalizeAngle(pose.yaw + normalizeAngle(rawYaw - pose.yaw) * 0.22);
+              pose.tiltX = lerp(pose.tiltX, rawTiltX, 0.14);
+              pose.tiltY = lerp(pose.tiltY, rawTiltY, 0.14);
             }
-
-            // Add sticker twist delta into hologram spin speed
-            let yawDelta = pose.yaw - pose.prevYaw;
-            while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
-            while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
-            pose.prevYaw = pose.yaw;
-            pose.spinPhase += 0.03 + yawDelta * 1.4;
 
             pose.active = true;
             pose.lostFrames = 0;
-
-            setStatus(lockedQrPayload ? "Target QR Locked" : "QR Detected — Tap Lock to bind", "live");
-            const tiltDeg = Math.round(((pose.tiltX + pose.tiltY) * 180) / Math.PI);
-            const spanDeg = Math.round((pose.yaw * 180) / Math.PI);
-            telemetryEl.textContent = `Tilt: ${tiltDeg}° | Span: ${spanDeg}°`;
+            scanPill.style.display = "none";
           } else {
             pose.lostFrames++;
-            if (pose.lostFrames > 8) {
+            if (pose.lostFrames > MAX_LOST_FRAMES) {
               pose.active = false;
-              setStatus(lockedQrPayload ? "Searching for locked QR..." : "Scanning for QR sticker...", "warn");
+              scanPill.style.display = "block";
             }
           }
         }
 
         if (pose.active) {
+          pose.spinPhase += dt * 1.8;
+          arCtx.save();
+          arCtx.globalAlpha = pose.lostFrames > 0 ? Math.max(0.15, 1 - pose.lostFrames / MAX_LOST_FRAMES) : 1;
           drawHologram(pose);
+          arCtx.restore();
         }
 
-        requestAnimationFrame(processLoop);
+        rafId = requestAnimationFrame(processLoop);
       }
     </script>
   </body>
